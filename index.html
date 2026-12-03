@@ -137,7 +137,7 @@ const store={get(){try{return localStorage.getItem("slidekey")||""}catch(e){retu
 let gkey=store.get();
 const canAI=()=>!!sample||!!gkey;
 function noAI(why){ sample=null; if(!gkey){$("mode").value="text";modeUI()} $("keybox").hidden=false; refresh(); say(why); }
-$("savekey").onclick=()=>{gkey=$("key").value.trim();store.set(gkey);$("key").value="";refresh();say(gkey?"حُفظ المفتاح؛ الذكاء جاهز.":"الصق المفتاح أولاً.",gkey?"ok":"bad")};
+$("savekey").onclick=()=>{gkey=$("key").value.trim();store.set(gkey);$("key").value="";if(gkey){$("mode").value="ai";modeUI()}refresh();say(gkey?"حُفظ المفتاح؛ الذكاء جاهز.":"الصق المفتاح أولاً.",gkey?"ok":"bad")};
 $("delkey").onclick=()=>{gkey="";store.set("");$("key").value="";refresh();say("مُسح المفتاح.")};
 (async()=>{
   try{ sample = window.claude ? await window.claude.use("sample") : null; }catch(e){ sample=null; }
