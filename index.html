@@ -5,8 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>صانع الشرائح الذكي</title>
 <style>
-:root{--bg:#f4f5f9;--card:#fff;--ink:#171a2b;--mut:#667089;--line:#e1e4ee;--acc:#4338ca;--acc2:#eef0fe;--bad:#b42318;--ok:#067647}
-@media (prefers-color-scheme:dark){:root{--bg:#10121c;--card:#191c2a;--ink:#eef0f8;--mut:#9aa3bd;--line:#2c3044;--acc:#8b83ff;--acc2:#24243f;--bad:#ff8a80;--ok:#5fd39a;color-scheme:dark}}
+:root{--bg:#fff8f6;--card:#fff;--ink:#3a1522;--mut:#85596a;--line:#f1d5dc;--acc:#8e1f43;--acc2:#fff0f3;--bad:#b42318;--ok:#067647;color-scheme:light}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font-family:"Segoe UI",Tahoma,Arial,sans-serif;line-height:1.7}
 main{max-width:900px;margin:auto;padding:20px 16px 60px}
@@ -27,7 +26,6 @@ input,select,textarea{width:100%;padding:9px 10px;border:1px solid var(--line);b
 .check{display:flex;gap:8px;align-items:center;margin-top:12px}.check input{width:auto}
 button{font:inherit;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:8px 14px;cursor:pointer}
 button.main{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700;padding:12px 22px}
-@media (prefers-color-scheme:dark){button.main{color:#10121c}}
 button:disabled{opacity:.45;cursor:default}
 button.x{border:0;padding:0 6px;background:none;color:var(--mut)}
 .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;align-items:center}
@@ -43,6 +41,22 @@ button.x{border:0;padding:0 6px;background:none;color:var(--mut)}
 .sl img{max-height:110px;max-width:100%;border-radius:8px;margin-top:8px;background:#fff}
 .tw{overflow-x:auto}table{border-collapse:collapse;font-size:.85rem;margin-top:6px}td,th{border:1px solid var(--line);padding:4px 8px}
 footer{text-align:center;color:var(--mut);font-size:.85rem}
+
+/* bright maroon skin with 3D buttons */
+body{background:linear-gradient(160deg,#fff8f2,#ffeef3 55%,#fdf6ff) fixed;min-height:100vh}
+h1{color:var(--acc);font-size:2rem;text-shadow:0 2px 0 #f6c9d5}h2{color:var(--acc)}
+section{box-shadow:0 8px 24px #8e1f431a;border-top:5px solid #c2476b}
+button{border:1px solid #e9bcc8;background:linear-gradient(#fff,#ffe9ee);color:var(--acc);font-weight:600;box-shadow:0 4px 0 #dca3b3,0 6px 10px #8e1f4326;transform:translateY(0);transition:transform .08s,box-shadow .08s,filter .15s}
+button.main,.row button,.sl header button,.themes button[aria-pressed=true]{border-color:#7a1838;background:linear-gradient(#c23a64,#8e1f43);color:#fff;text-shadow:0 1px 1px #0005;box-shadow:inset 0 1px 0 #ffffff59,0 5px 0 #591028,0 9px 14px #8e1f4347}
+button:hover:not(:disabled){filter:brightness(1.08)}
+button:active:not(:disabled){transform:translateY(4px);box-shadow:0 1px 0 #591028,0 2px 4px #8e1f4333}
+button:focus-visible{outline:3px solid #e0a800;outline-offset:3px}
+button:disabled{opacity:.55}
+button.x,button.x:active:not(:disabled){background:none;box-shadow:none;color:var(--acc);text-shadow:none;transform:none}
+.themes{gap:14px}.themes button[aria-pressed=true]{outline:0}
+input[type=checkbox]{accent-color:var(--acc)}
+.row{gap:14px;margin-top:18px}
+@media (prefers-reduced-motion:reduce){button{transition:none}}
 </style>
 </head>
 <body>
@@ -95,10 +109,10 @@ const THEMES = [
   {n:"عنابي",bg:"FFFDFB",bar:"6B1E35",ink:"2B2024",acc:"B08D57",onBar:"FFFFFF"}
 ];
 const MAX_PAGES = 60, MAX_AI_CALLS = 8;
-let theme = 0, items = [], deck = null, sample = null, limits = null, ctl = null, busy = false, loading = 0;
+let theme = 3, items = [], deck = null, sample = null, limits = null, ctl = null, busy = false, loading = 0;
 
 THEMES.forEach((t,i)=>{
-  const b=document.createElement("button"); b.type="button"; b.setAttribute("aria-pressed",i===0);
+  const b=document.createElement("button"); b.type="button"; b.setAttribute("aria-pressed",i===theme);
   const d=document.createElement("span"); d.className="dot"; d.style.background=`linear-gradient(135deg,#${t.bar} 60%,#${t.acc} 60%)`;
   b.append(d,t.n); b.onclick=()=>{theme=i;[...$("themes").children].forEach((c,j)=>c.setAttribute("aria-pressed",i===j))};
   $("themes").append(b);
