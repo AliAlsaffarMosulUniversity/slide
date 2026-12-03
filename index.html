@@ -84,9 +84,9 @@ input[type=checkbox]{accent-color:var(--acc)}
 </div>
 <label class="f ai" style="margin-top:12px">توجيهاتك للذكاء (اختياري)<input id="wish" dir="auto" placeholder="مثال: أسلوب شبابي، ألوان هادئة، ركّز على التطبيقات"></label>
 <div id="keybox" hidden style="margin-top:14px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--acc2)">
-<label class="f">مفتاح Gemini لتشغيل الذكاء<input id="key" type="password" dir="ltr" autocomplete="off" placeholder="API key"></label>
+<label class="f">مفتاح الذكاء: OpenRouter أو Gemini<input id="key" type="password" dir="ltr" autocomplete="off" placeholder="API key"></label>
 <div class="row"><button type="button" id="savekey">حفظ المفتاح</button><button type="button" id="delkey">مسح المفتاح</button></div>
-<p class="f" style="margin:8px 0 0">احصل عليه من <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>. يُحفظ في متصفحك فقط ويُرسل إلى Google وحدها. في الخطة المجانية قد تستخدم Google المحتوى لتحسين خدماتها، فلا ترفع ملفات سرية.</p>
+<p class="f" style="margin:8px 0 0">احصل على مفتاح من <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">OpenRouter</a> (نماذج مجانية بحدود يومية) أو من <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>. يتعرف التطبيق على نوعه تلقائياً، ويُحفظ في متصفحك فقط. قد يحتفظ مزوّد الخدمة المجانية بالمحتوى أو يتدرّب عليه، فلا ترفع ملفات سرية.</p>
 </div>
 <label class="check ai"><input type="checkbox" id="pics" checked>أرفق صورة المصدر بجانب النص عند الحاجة (صور وصفحات مصوّرة)</label>
 <p class="f" style="margin:14px 0 6px;color:var(--mut)">تصميم العرض</p>
@@ -149,6 +149,24 @@ $("delkey").onclick=()=>{gkey="";store.set("");$("key").value="";refresh();say("
   refresh();
 })();
 
+// keys that start with "sk-or-" belong to OpenRouter, anything else is treated as Gemini
+const isRouter=()=>gkey.startsWith("sk-or-");
+function parseReply(out){
+  const a=out.indexOf("{"), b=out.lastIndexOf("}");
+  try{return JSON.parse(out.slice(a,b+1))}catch(e){throw {code:"invalid_json"}}
+}
+async function openrouter(text,images,signal){
+  const content=[{type:"text",text}, ...images.map(url=>({type:"image_url",image_url:{url}}))];
+  const r=await fetch("https://openrouter.ai/api/v1/chat/completions",{method:"POST",signal,
+    headers:{"Content-Type":"application/json","Authorization":"Bearer "+gkey},
+    body:JSON.stringify({model:"openrouter/free",messages:[{role:"user",content}]})});
+  let j={}; try{j=await r.json()}catch(e){}
+  if(!r.ok||j.error){
+    const status=r.ok?(j.error.code||500):r.status, msg=((j.error&&j.error.message)||"").split(gkey).join("***").slice(0,300);
+    throw {code:status===401?"bad_key":status===429?"rate_limited":"upstream",detail:`OpenRouter ${status}: ${msg}`};
+  }
+  return parseReply(j.choices?.[0]?.message?.content||"");
+}
 async function gemini(text,images,signal){
   const parts=[{text}, ...images.map(d=>({inline_data:{mime_type:d.slice(5,d.indexOf(";")),data:d.slice(d.indexOf(",")+1)}}))];
   let status=0, detail="";
@@ -169,7 +187,7 @@ async function gemini(text,images,signal){
 }
 function ask(text,images){
   if(sample){const o={signal:ctl.signal,cache:false};if(images.length)o.images=images.map(dataBlob);return sample.json(text,o)}
-  return gemini(text,images,ctl.signal);
+  return isRouter()?openrouter(text,images,ctl.signal):gemini(text,images,ctl.signal);
 }
 
 /* ---------- inputs ---------- */
@@ -264,7 +282,7 @@ const useText=it=>it.kind==="pdf"&&it.text.length>200&&!hasArabic(it.text);
 function dataBlob(d){const [h,b]=d.split(",");const bin=atob(b),a=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i);return new Blob([a],{type:h.slice(5,h.indexOf(";"))})}
 
 function makeBatches(){
-  const maxImg=sample?(limits&&limits.images?limits.images.maxCount:0):8, out=[];
+  const maxImg=sample?(limits&&limits.images?limits.images.maxCount:0):(isRouter()?4:8), out=[];
   if(!items.length) return [{pages:[],imgs:0,chars:0}];
   let cur={pages:[],imgs:0,chars:0};
   items.forEach((it,i)=>{
@@ -470,7 +488,7 @@ const ERR={no_free:"المفتاح مقروء، لكن الخطة المجاني
   session_expired:"انتهت الجلسة؛ أعد تسجيل الدخول."};
 
 $("go").onclick=async()=>{
-  if($("mode").value==="ai"&&!canAI()){say("للوضع الذكي أدخل مفتاح Gemini واحفظه، أو اختر التحويل المباشر.","bad");$("keybox").hidden=false;$("key").focus();return}
+  if($("mode").value==="ai"&&!canAI()){say("للوضع الذكي أدخل مفتاح الذكاء واحفظه، أو اختر التحويل المباشر.","bad");$("keybox").hidden=false;$("key").focus();return}
   if($("mode").value!=="ai"&&!items.length){say("أضف ملفاً أولاً.","bad");return}
   busy=true;refresh();drawThumbs();$("result").hidden=true;deck=null;say("جارٍ التحضير…");say("","","dlstatus");
   let problem="", detail="";
