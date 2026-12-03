@@ -164,7 +164,7 @@ async function gemini(text,images,signal){
     try{detail=(await r.json()).error.message||""}catch(e){detail=""}
     if(![404,429,500,503].includes(status)) break;
   }
-  throw {code:status===429?"rate_limited":[401,403].includes(status)||/api.?key/i.test(detail)?"bad_key":"upstream",
+  throw {code:/free tier|billing/i.test(detail)&&status===403?"no_free":status===429?"rate_limited":[401,403].includes(status)||/api.?key/i.test(detail)?"bad_key":"upstream",
     detail:`Google ${status}: ${detail.split(gkey).join("***").slice(0,300)}`};
 }
 function ask(text,images){
@@ -464,7 +464,7 @@ async function readText(){
 function direct(){
   return {title:"",subtitle:"",theme:null,slides:items.map(it=>({layout:"bullets",title:"",bullets:[],items:[],table:null,notes:it.text.slice(0,3000),image:{data:it.data,w:it.w,h:it.h}}))};
 }
-const ERR={bad_key:"المفتاح غير صالح أو غير مسموح؛ راجعه ثم احفظه من جديد.",no_content:"لا يوجد نص قابل للقراءة؛ استخدم التحويل المباشر.",too_big:"الملف كبير جداً للوضع الذكي؛ قسّمه إلى أجزاء أصغر.",
+const ERR={no_free:"المفتاح مقروء، لكن الخطة المجانية غير متاحة لمشروعك في Google. استخدم «قراءة النص وتصميمه» حالياً.",bad_key:"المفتاح غير صالح أو غير مسموح؛ راجعه ثم احفظه من جديد.",no_content:"لا يوجد نص قابل للقراءة؛ استخدم التحويل المباشر.",too_big:"الملف كبير جداً للوضع الذكي؛ قسّمه إلى أجزاء أصغر.",
   cancelled:"تم الإيقاف.",rate_limited:"بلغت حد الاستخدام مؤقتاً؛ انتظر قليلاً ثم حاول.",refused:"تعذّرت معالجة هذا المحتوى.",
   invalid_json:"لم يكتمل الرد؛ قلّل عدد الصفحات أو مستوى التفصيل ثم حاول.",image_rejected:"إحدى الصور مرفوضة؛ احذفها وحاول.",
   session_expired:"انتهت الجلسة؛ أعد تسجيل الدخول."};
