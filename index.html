@@ -93,6 +93,7 @@ input[type=checkbox]{accent-color:var(--acc)}
 <div class="themes" id="themes"></div>
 <div class="row"><button class="main" id="go" disabled>أنشئ الشرائح</button><button id="stop" hidden>إيقاف</button></div>
 <div id="status" role="status"></div>
+<div id="errinfo" dir="ltr" style="font-size:.8rem;color:var(--mut);text-align:left;overflow-wrap:anywhere"></div>
 </section>
 
 <section id="result" hidden>
@@ -134,10 +135,11 @@ $("mode").onchange=()=>{modeUI();refresh()};$("topic").oninput=refresh;
 
 const GEMINI_MODELS=["gemini-flash-latest","gemini-3.8-flash","gemini-3.5-flash-lite"];
 const store={get(){try{return localStorage.getItem("slidekey")||""}catch(e){return ""}},set(v){try{v?localStorage.setItem("slidekey",v):localStorage.removeItem("slidekey")}catch(e){}}};
-let gkey=store.get();
+const cleanKey=v=>v.replace(/[^A-Za-z0-9._\-]/g,"");
+let gkey=cleanKey(store.get());
 const canAI=()=>!!sample||!!gkey;
 function noAI(why){ sample=null; if(!gkey){$("mode").value="text";modeUI()} $("keybox").hidden=false; refresh(); say(why); }
-$("savekey").onclick=()=>{gkey=$("key").value.trim();store.set(gkey);$("key").value="";if(gkey){$("mode").value="ai";modeUI()}refresh();say(gkey?"حُفظ المفتاح؛ الذكاء جاهز.":"الصق المفتاح أولاً.",gkey?"ok":"bad")};
+$("savekey").onclick=()=>{gkey=cleanKey($("key").value);store.set(gkey);$("key").value="";if(gkey){$("mode").value="ai";modeUI()}refresh();say(gkey?"حُفظ المفتاح؛ الذكاء جاهز.":"الصق المفتاح أولاً.",gkey?"ok":"bad")};
 $("delkey").onclick=()=>{gkey="";store.set("");$("key").value="";refresh();say("مُسح المفتاح.")};
 (async()=>{
   try{ sample = window.claude ? await window.claude.use("sample") : null; }catch(e){ sample=null; }
@@ -149,7 +151,7 @@ $("delkey").onclick=()=>{gkey="";store.set("");$("key").value="";refresh();say("
 
 async function gemini(text,images,signal){
   const parts=[{text}, ...images.map(d=>({inline_data:{mime_type:d.slice(5,d.indexOf(";")),data:d.slice(d.indexOf(",")+1)}}))];
-  let status=0;
+  let status=0, detail="";
   for(const model of GEMINI_MODELS){
     const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,{method:"POST",signal,
       headers:{"Content-Type":"application/json","x-goog-api-key":gkey},
@@ -159,9 +161,11 @@ async function gemini(text,images,signal){
       const j=await r.json(), out=(j.candidates?.[0]?.content?.parts||[]).filter(x=>!x.thought).map(x=>x.text||"").join("");
       try{return JSON.parse(out.replace(/^\s*```(?:json)?|```\s*$/g,""))}catch(e){throw {code:"invalid_json"}}
     }
+    try{detail=(await r.json()).error.message||""}catch(e){detail=""}
     if(![404,429,500,503].includes(status)) break;
   }
-  throw {code:status===429?"rate_limited":[400,401,403].includes(status)?"bad_key":"upstream"};
+  throw {code:status===429?"rate_limited":[401,403].includes(status)||/api.?key/i.test(detail)?"bad_key":"upstream",
+    detail:`Google ${status}: ${detail.split(gkey).join("***").slice(0,300)}`};
 }
 function ask(text,images){
   if(sample){const o={signal:ctl.signal,cache:false};if(images.length)o.images=images.map(dataBlob);return sample.json(text,o)}
@@ -469,7 +473,8 @@ $("go").onclick=async()=>{
   if($("mode").value==="ai"&&!canAI()){say("للوضع الذكي أدخل مفتاح Gemini واحفظه، أو اختر التحويل المباشر.","bad");$("keybox").hidden=false;$("key").focus();return}
   if($("mode").value!=="ai"&&!items.length){say("أضف ملفاً أولاً.","bad");return}
   busy=true;refresh();drawThumbs();$("result").hidden=true;deck=null;say("جارٍ التحضير…");say("","","dlstatus");
-  let problem="";
+  let problem="", detail="";
+  $("errinfo").textContent="";
   try{ const m=$("mode").value;
     deck = m==="ai" ? await smart() : m==="text" ? await readText() : direct(); }
   catch(e){
@@ -477,6 +482,7 @@ $("go").onclick=async()=>{
     if(["not_granted","sampling_disabled","not_declared","capability_disabled","capability_removed"].includes(code)){noAI("لم يُسمح بالوضع الذكي؛ اضغط «أنشئ الشرائح» للتحويل المباشر.");problem=$("status").textContent}
     else if(e&&e.name==="AbortError") problem=ERR.cancelled;
     else problem=ERR[code]||"حدث خطأ؛ حاول مرة أخرى.";
+    detail=(e&&e.detail)||"";
   }
   busy=false;ctl=null;$("stop").hidden=true;refresh();drawThumbs();
   if(deck&&deck.slides.length){
@@ -485,6 +491,7 @@ $("go").onclick=async()=>{
     say(problem?`${problem} ظهرت الأجزاء المكتملة فقط.`:deck.warning||`تم. عدد الشرائح: ${deck.slides.length}.`,problem||deck.warning?"bad":"ok");
     $("result").scrollIntoView({behavior:"smooth"});
   } else say(problem||"لم تنتج أي شرائح.","bad");
+  $("errinfo").textContent=detail;
 };
 $("stop").onclick=()=>ctl&&ctl.abort();
 
