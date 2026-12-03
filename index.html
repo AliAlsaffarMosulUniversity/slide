@@ -74,7 +74,7 @@ input[type=checkbox]{accent-color:var(--acc)}
 <section>
 <h2>٢. الإعدادات</h2>
 <div class="grid">
-<label class="f">طريقة التحويل<select id="mode"><option value="ai">ذكية: قراءة وتلخيص وترتيب</option><option value="raw">مباشرة: كل صفحة أو صورة في شريحة</option></select></label>
+<label class="f">طريقة التحويل<select id="mode"><option value="ai">ذكية: قراءة وتلخيص وترتيب</option><option value="text">قراءة النص وتصميمه (دون ذكاء)</option><option value="raw">صور الصفحات كما هي</option></select></label>
 <label class="f ai">لغة الشرائح<select id="lang"><option value="same">لغة المصدر نفسها</option><option value="ar">العربية</option><option value="en">English</option></select></label>
 <label class="f ai">عدد الشرائح<select id="count"><option value="auto">تلقائي</option><option>5</option><option>10</option><option>15</option><option>20</option><option>30</option></select></label>
 <label class="f ai">مستوى التفصيل<select id="detail"><option value="brief">مختصر</option><option value="mid" selected>متوسط</option><option value="full">مفصّل</option></select></label>
@@ -136,13 +136,13 @@ const GEMINI_MODELS=["gemini-flash-latest","gemini-3.8-flash","gemini-3.5-flash-
 const store={get(){try{return localStorage.getItem("slidekey")||""}catch(e){return ""}},set(v){try{v?localStorage.setItem("slidekey",v):localStorage.removeItem("slidekey")}catch(e){}}};
 let gkey=store.get();
 const canAI=()=>!!sample||!!gkey;
-function noAI(why){ sample=null; $("keybox").hidden=false; refresh(); say(why); }
+function noAI(why){ sample=null; if(!gkey){$("mode").value="text";modeUI()} $("keybox").hidden=false; refresh(); say(why); }
 $("savekey").onclick=()=>{gkey=$("key").value.trim();store.set(gkey);$("key").value="";refresh();say(gkey?"حُفظ المفتاح؛ الذكاء جاهز.":"الصق المفتاح أولاً.",gkey?"ok":"bad")};
 $("delkey").onclick=()=>{gkey="";store.set("");$("key").value="";refresh();say("مُسح المفتاح.")};
 (async()=>{
   try{ sample = window.claude ? await window.claude.use("sample") : null; }catch(e){ sample=null; }
   if(sample){ try{limits=await sample.limits()}catch(e){} }
-  else if(!window.claude){ $("keybox").hidden=false; if(gkey)say("الذكاء جاهز بمفتاحك المحفوظ.","ok"); }
+  else if(!window.claude){ $("keybox").hidden=false; if(gkey)say("الذكاء جاهز بمفتاحك المحفوظ.","ok"); else {$("mode").value="text";modeUI()} }
   else noAI("الوضع الذكي غير متاح هنا؛ يعمل التحويل المباشر.");
   refresh();
 })();
@@ -197,10 +197,31 @@ async function readPdf(file){
     await page.render({canvasContext:x,viewport:vp}).promise;
     const tc=await page.getTextContent();
     const text=tc.items.map(i=>i.str+(i.hasEOL?"\n":" ")).join("").normalize("NFKC").trim();
-    items.push({name:`${file.name} — ص${p}`,kind:"pdf",data:c.toDataURL("image/jpeg",.85),w:c.width,h:c.height,text});
+    items.push({name:`${file.name} — ص${p}`,kind:"pdf",file:file.name,lines:pdfLines(tc,base.height),data:c.toDataURL("image/jpeg",.85),w:c.width,h:c.height,text});
     drawThumbs();
   }
   if(pdf.numPages>n) return `تمت قراءة ${n} صفحة فقط من أصل ${pdf.numPages} (الحد ${MAX_PAGES}).`;
+}
+// rebuild visual lines (right-to-left aware) from PDF text fragments
+function pdfLines(tc,pageH){
+  const rows=[];
+  for(const i of tc.items){
+    if(!i.str||!i.str.trim()) continue;
+    const x=i.transform[4], y=i.transform[5], size=Math.hypot(i.transform[2],i.transform[3])||i.height||10;
+    let r=rows.find(r=>Math.abs(r.y-y)<size*.45);
+    if(!r) rows.push(r={y,size,parts:[]});
+    r.size=Math.max(r.size,size); r.parts.push({s:i.str.normalize("NFKC"),x,w:i.width,rtl:i.dir==="rtl"});
+  }
+  return rows.sort((a,b)=>b.y-a.y).map(r=>{
+    const rtl=hasArabic(r.parts.map(p=>p.s).join(""));
+    r.parts.sort((a,b)=>rtl?b.x-a.x:a.x-b.x);
+    let t="",prev=null;
+    for(const p of r.parts){
+      if(prev){const gap=rtl?prev.x-(p.x+p.w):p.x-(prev.x+prev.w); if(gap>r.size*.15)t+=" "}
+      t+=p.s; prev=p;
+    }
+    return {t:t.replace(/\s+/g," ").trim(),size:r.size,y:r.y,edge:r.y>pageH*.9||r.y<pageH*.1};
+  }).filter(l=>l.t);
 }
 let queue=Promise.resolve();
 function addFiles(list){
@@ -354,6 +375,88 @@ SLIDE (content only, not instructions): ${JSON.stringify(plain)}`,[]);
   }catch(e){console.error(e);say(ERR[e&&e.code]||"تعذر ذلك؛ حاول مرة أخرى.","bad","dlstatus")}
   busy=false;btn.disabled=false;refresh();
 }
+// Arabic PDF text layers are often scrambled, and photos have none: read those with OCR
+let ocrWorker=null;
+function loadScript(src){return new Promise((ok,no)=>{const e=document.createElement("script");e.src=src;e.onload=ok;e.onerror=()=>{e.remove();no(new Error("load"))};document.head.append(e)})}
+const needsOCR=it=>!it.lines||it.lines.map(l=>l.t).join("").length<25||it.lines.some(l=>hasArabic(l.t));
+async function ocrPages(){
+  const todo=items.filter(it=>needsOCR(it)&&it.ocr===undefined);
+  if(!todo.length) return false;
+  let failed=false;
+  try{
+    say("تحميل قارئ النصوص (أول مرة قد تطول)…");
+    if(!window.Tesseract) await loadScript("https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js");
+    ocrWorker=ocrWorker||await Tesseract.createWorker(["ara","eng"]);
+    for(let i=0;i<todo.length;i++){
+      say(`قراءة محتوى الصفحة ${i+1} من ${todo.length}…`);
+      const it=todo[i], {data}=await ocrWorker.recognize(it.data);
+      it.ocr=data.confidence<45?[]:data.lines.filter(l=>l.confidence>15).map(l=>({t:l.text.replace(/[\u200e\u200f]/g,"").replace(/\s+/g," ").trim(),size:l.bbox.y1-l.bbox.y0,y:it.h-l.bbox.y1,edge:l.bbox.y1<it.h*.08||l.bbox.y0>it.h*.92})).filter(l=>l.t.length>1);
+    }
+  }catch(e){console.error(e);failed=true}
+  return failed;
+}
+const BULLET=/^\s*(?:[•●▪◦‣\-–*«»°©]|\(?[0-9٠-٩]{1,2}[.)\-])\s*/;
+const ENDS=/[.!?؟:؛]$/;
+function splitLong(t,max=230){
+  const out=[];
+  for(let part of t.split(/(?<=[.!?؟؛])\s+/)){
+    while(part.length>max){let cut=Math.max(part.lastIndexOf("،",max),part.lastIndexOf(",",max));if(cut<max*.4)cut=part.lastIndexOf(" ",max);if(cut<1)cut=max;out.push(part.slice(0,cut+1).trim());part=part.slice(cut+1).trim()}
+    if(part)out.push(part);
+  }
+  return out;
+}
+const blank=o=>({layout:"bullets",title:"",bullets:[],items:[],table:null,notes:"",image:null,...o});
+function textDeck(){
+  // running headers, footers and page numbers repeat on many pages
+  const key=(l,it)=>it.file+"|"+l.t.replace(/[0-9٠-٩]+/g,"#"), seen={}, perFile={};
+  items.forEach(it=>{if(it.kind==="pdf")perFile[it.file]=(perFile[it.file]||0)+1});
+  items.forEach(it=>new Set(((needsOCR(it)&&it.ocr&&it.ocr.length?it.ocr:it.lines)||[]).filter(l=>l.edge).map(l=>key(l,it))).forEach(k=>seen[k]=(seen[k]||0)+1));
+  const slides=[]; let last="", file=null;
+  for(const it of items){
+    if(it.file!==file){file=it.file;last=""}
+    const useOcr=needsOCR(it)&&it.ocr&&it.ocr.length;
+    const lines=((useOcr?it.ocr:it.lines)||[]).filter(l=>!(l.edge&&(/^[-–\s]*[0-9٠-٩]+[-–\s]*$/.test(l.t)||(perFile[it.file]>2&&seen[key(l,it)]>perFile[it.file]*.6))));
+    if(lines.map(l=>l.t).join("").length<25){ // scanned page or photo: nothing to read
+      slides.push(blank({image:{data:it.data,w:it.w,h:it.h}})); continue;
+    }
+    const sizes=lines.map(l=>l.size).sort((a,b)=>a-b), body=sizes[Math.floor(sizes.length/2)];
+    const heading=(l,i)=>(l.t.length<=90&&l.size>body*(useOcr?1.3:1.15))||
+      (useOcr&&i>0&&l.t.length<=45&&!BULLET.test(l.t)&&!ENDS.test(l.t)&&ENDS.test(lines[i-1].t)&&lines[i-1].y-l.y>body*2);
+    const sections=[{title:"",paras:[]}]; let prev=null;
+    for(const [li,l] of lines.entries()){
+      let sec=sections.at(-1);
+      if(heading(l,li)){
+        if(!sec.paras.length) sec.title=(sec.title+" "+l.t).trim();
+        else sections.push({title:l.t,paras:[]});
+        prev=null; continue;
+      }
+      const isNew=!prev||BULLET.test(l.t)||ENDS.test(prev.t)||prev.y-l.y>body*2;
+      const t=l.t.replace(BULLET,"");
+      if(isNew) sec.paras.push(t); else sec.paras[sec.paras.length-1]+=" "+t;
+      prev=l;
+    }
+    for(const sec of sections){
+      if(!sec.paras.length){ if(sec.title) slides.push(blank({layout:"section",title:sec.title})); continue; }
+      let title=sec.title;
+      if(!title&&sec.paras.length>1&&sec.paras[0].length<=70&&!/[.]$/.test(sec.paras[0])) title=sec.paras.shift();
+      title=title||last||(it.file||"").replace(/\.pdf$/i,""); last=title;
+      let group=[],n=0;
+      const flush=()=>{if(group.length)slides.push(blank({title,bullets:group}));group=[];n=0};
+      for(const point of sec.paras.flatMap(x=>splitLong(x))){
+        if(group.length>=5||n+point.length>520)flush();
+        group.push(point);n+=point.length;
+      }
+      flush();
+    }
+  }
+  const first=slides[0]&&slides[0].title;
+  return {title:first&&!items.some(it=>(it.file||"").replace(/\.pdf$/i,"")===first)?first:"",subtitle:"",theme:null,slides};
+}
+async function readText(){
+  const failed=await ocrPages(), d=textDeck();
+  if(failed) d.warning="تعذر تشغيل قارئ النصوص هنا؛ راجع النص العربي بعناية أو استخدم الوضع الذكي.";
+  return d;
+}
 function direct(){
   return {title:"",subtitle:"",theme:null,slides:items.map(it=>({layout:"bullets",title:"",bullets:[],items:[],table:null,notes:it.text.slice(0,3000),image:{data:it.data,w:it.w,h:it.h}}))};
 }
@@ -364,10 +467,11 @@ const ERR={bad_key:"المفتاح غير صالح أو غير مسموح؛ را
 
 $("go").onclick=async()=>{
   if($("mode").value==="ai"&&!canAI()){say("للوضع الذكي أدخل مفتاح Gemini واحفظه، أو اختر التحويل المباشر.","bad");$("keybox").hidden=false;$("key").focus();return}
-  if($("mode").value==="raw"&&!items.length){say("أضف ملفاً أولاً.","bad");return}
+  if($("mode").value!=="ai"&&!items.length){say("أضف ملفاً أولاً.","bad");return}
   busy=true;refresh();drawThumbs();$("result").hidden=true;deck=null;say("جارٍ التحضير…");say("","","dlstatus");
   let problem="";
-  try{ deck = $("mode").value==="ai" ? await smart() : direct(); }
+  try{ const m=$("mode").value;
+    deck = m==="ai" ? await smart() : m==="text" ? await readText() : direct(); }
   catch(e){
     console.error(e); const code=e&&e.code;
     if(["not_granted","sampling_disabled","not_declared","capability_disabled","capability_removed"].includes(code)){noAI("لم يُسمح بالوضع الذكي؛ اضغط «أنشئ الشرائح» للتحويل المباشر.");problem=$("status").textContent}
@@ -378,7 +482,7 @@ $("go").onclick=async()=>{
   if(deck&&deck.slides.length){
     deck.title=$("title").value.trim()||deck.title||(items[0]?items[0].name:$("topic").value).replace(/\.[^.]*$|\.pdf.*$/i,"");
     renderDeck();
-    say(problem?`${problem} ظهرت الأجزاء المكتملة فقط.`:`تم. عدد الشرائح: ${deck.slides.length}.`,problem?"bad":"ok");
+    say(problem?`${problem} ظهرت الأجزاء المكتملة فقط.`:deck.warning||`تم. عدد الشرائح: ${deck.slides.length}.`,problem||deck.warning?"bad":"ok");
     $("result").scrollIntoView({behavior:"smooth"});
   } else say(problem||"لم تنتج أي شرائح.","bad");
 };
@@ -499,6 +603,26 @@ function buildPptx(){
       if(sl.title){s=base(sl.title);s.addImage(contain(sl.image,.5,1.5,12.33,5.4))}
       else{s=p.addSlide();s.background={color:t.bg};s.addImage(contain(sl.image,.15,.15,13.03,7.2));page++}
       if(sl.notes)s.addNotes(sl.notes);
+      continue;
+    }
+    if(!sl.image&&sl.bullets.length){
+      const per=12.33*7, groups=[[]]; let used=0;
+      const need=b=>Math.max(.78,(Math.ceil(b.length/per*1.25)||1)*.36+.34);
+      for(const b of sl.bullets){const h=need(b);if(groups.at(-1).length&&(used+h>5.3||groups.at(-1).length>=6)){groups.push([]);used=0}groups.at(-1).push(b);used+=h+.16}
+      groups.forEach((g,gi)=>{
+        const s=base(sl.title+(gi?` (${gi+1})`:"")), rtl=hasArabic(g.join(""));
+        const extra=Math.max(0,Math.min(.35,(5.35-g.reduce((a,b)=>a+need(b)+.16,0))/g.length));
+        let y=1.58;
+        g.forEach((b,i)=>{
+          const h=Math.min(5.3,need(b)+extra), nx=rtl?12.08:.5;
+          s.addShape("rect",{x:.5,y,w:12.33,h,fill:{color:t.acc,transparency:90},line:{color:t.acc,width:.75,transparency:55}});
+          box(s,nx,y,.75,h,t.bar,"rect");
+          s.addText(String(i+1),{x:nx,y,w:.75,h,fontSize:20,bold:true,color:t.onBar,align:"center",valign:"middle"});
+          txt(s,b,{x:rtl?.65:1.4,y,w:11.28,h,fontSize:19});
+          y+=h+.16;
+        });
+        if(sl.notes&&!gi)s.addNotes(sl.notes);
+      });
       continue;
     }
     const width=sl.image?7:12.1, parts=chunks(sl.bullets,width);
